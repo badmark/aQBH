@@ -225,4 +225,4 @@ Open `http://<ESP-IP>` (or `http://aqbh.local` / `http://aqbh.lan`) in any brows
 
 ## License
 
-MIT
+MIT + No Claude
