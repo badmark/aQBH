@@ -4,9 +4,12 @@
 #include "stats.h"
 
 #include <WiFi.h>
-#include <lwip/sockets.h>
-#include <lwip/inet.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <cstring>
 
 DnsBlackholeServer gDnsServer;
@@ -82,50 +85,50 @@ void DnsBlackholeServer::updateUpstreams(const String& up1, const String& up2) {
 bool DnsBlackholeServer::begin() {
     updateUpstreams(gConfig.upstream1, gConfig.upstream2);
 
-    _listenSock = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    _listenSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (_listenSock < 0) {
-        Serial.println("[DNS] Failed to create listen socket");
+        Serial.printf("[DNS] Failed to create listen socket (errno=%d)\n", errno);
         return false;
     }
 
     int reuse = 1;
-    lwip_setsockopt(_listenSock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-    int flags = lwip_fcntl(_listenSock, F_GETFL, 0);
-    lwip_fcntl(_listenSock, F_SETFL, flags | O_NONBLOCK);
+    setsockopt(_listenSock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    int flags = fcntl(_listenSock, F_GETFL, 0);
+    fcntl(_listenSock, F_SETFL, flags | O_NONBLOCK);
 
     struct sockaddr_in bindAddr{};
     bindAddr.sin_family = AF_INET;
     bindAddr.sin_port = htons(53);
     bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
-    if (lwip_bind(_listenSock, reinterpret_cast<struct sockaddr*>(&bindAddr), sizeof(bindAddr)) < 0) {
-        Serial.println("[DNS] Failed to bind UDP port 53");
-        lwip_close(_listenSock);
+    if (bind(_listenSock, reinterpret_cast<struct sockaddr*>(&bindAddr), sizeof(bindAddr)) < 0) {
+        Serial.printf("[DNS] Failed to bind UDP port 53 (errno=%d)\n", errno);
+        close(_listenSock);
         _listenSock = -1;
         return false;
     }
 
-    _upstreamSock = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    _upstreamSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (_upstreamSock < 0) {
-        Serial.println("[DNS] Failed to create upstream socket");
-        lwip_close(_listenSock);
+        Serial.printf("[DNS] Failed to create upstream socket (errno=%d)\n", errno);
+        close(_listenSock);
         _listenSock = -1;
         return false;
     }
-    flags = lwip_fcntl(_upstreamSock, F_GETFL, 0);
-    lwip_fcntl(_upstreamSock, F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(_upstreamSock, F_GETFL, 0);
+    fcntl(_upstreamSock, F_SETFL, flags | O_NONBLOCK);
 
     struct sockaddr_in upBind{};
     upBind.sin_family = AF_INET;
     upBind.sin_port = htons(0);
     upBind.sin_addr.s_addr = htonl(INADDR_ANY);
-    lwip_bind(_upstreamSock, reinterpret_cast<struct sockaddr*>(&upBind), sizeof(upBind));
+    bind(_upstreamSock, reinterpret_cast<struct sockaddr*>(&upBind), sizeof(upBind));
 
     BaseType_t ok = xTaskCreate(taskEntry, "dns_task", 8192, this, 2, nullptr);
     if (ok != pdPASS) {
         Serial.println("[DNS] Failed to create DNS task");
         return false;
     }
-    Serial.println("[DNS] Server listening on UDP port 53");
+    Serial.printf("[DNS] Server listening on UDP port 53 (fd=%d, up=%d)\n", _listenSock, _upstreamSock);
     return true;
 }
 
@@ -183,8 +186,8 @@ void DnsBlackholeServer::sendIpReply(const uint8_t* req, int questionEnd, uint16
     memcpy(resp + pos, ipBytes, ipLen);
     pos += ipLen;
 
-    lwip_sendto(_listenSock, resp, pos, 0,
-                reinterpret_cast<const struct sockaddr*>(&clientAddr), sizeof(clientAddr));
+    sendto(_listenSock, resp, pos, 0,
+           reinterpret_cast<const struct sockaddr*>(&clientAddr), sizeof(clientAddr));
 }
 
 void DnsBlackholeServer::sendEmptyReply(const uint8_t* req, int questionEnd, uint8_t rcode,
@@ -192,8 +195,8 @@ void DnsBlackholeServer::sendEmptyReply(const uint8_t* req, int questionEnd, uin
     uint8_t resp[MAX_DNS_PKT];
     int pos = buildReplyHeaderAndQuestion(req, questionEnd, resp, rcode, 0);
     if (pos < 0) return;
-    lwip_sendto(_listenSock, resp, pos, 0,
-                reinterpret_cast<const struct sockaddr*>(&clientAddr), sizeof(clientAddr));
+    sendto(_listenSock, resp, pos, 0,
+           reinterpret_cast<const struct sockaddr*>(&clientAddr), sizeof(clientAddr));
 }
 
 void DnsBlackholeServer::handleClientPacket(uint8_t* buf, int len, const struct sockaddr_in& clientAddr) {
@@ -217,8 +220,8 @@ void DnsBlackholeServer::handleClientPacket(uint8_t* buf, int len, const struct 
         return;
     }
 
-    // Local hostname convenience: esphole.lan / esphole.local -> ESP32's own IP
-    if (strcmp(domain, "esphole.lan") == 0 || strcmp(domain, "esphole.local") == 0) {
+    // Local hostname convenience: aqbh.lan / aqbh.local -> ESP32's own IP
+    if (strcmp(domain, "aqbh.lan") == 0 || strcmp(domain, "aqbh.local") == 0) {
         if (qtype == 1 && qclass == 1) {
             IPAddress localIp = WiFi.localIP();
             uint8_t ip4[4] = {localIp[0], localIp[1], localIp[2], localIp[3]};
@@ -293,8 +296,8 @@ void DnsBlackholeServer::handleClientPacket(uint8_t* buf, int len, const struct 
     upAddr.sin_port = htons(53);
     upAddr.sin_addr.s_addr = _upstream1Ip;
 
-    lwip_sendto(_upstreamSock, pq.pkt, pq.pktLen, 0,
-                reinterpret_cast<const struct sockaddr*>(&upAddr), sizeof(upAddr));
+    sendto(_upstreamSock, pq.pkt, pq.pktLen, 0,
+           reinterpret_cast<const struct sockaddr*>(&upAddr), sizeof(upAddr));
 }
 
 void DnsBlackholeServer::handleUpstreamPacket(uint8_t* buf, int len) {
@@ -304,9 +307,9 @@ void DnsBlackholeServer::handleUpstreamPacket(uint8_t* buf, int len) {
         if (sPending[i].active && sPending[i].upId == upId) {
             buf[0] = (sPending[i].origId >> 8) & 0xFF;
             buf[1] = sPending[i].origId & 0xFF;
-            lwip_sendto(_listenSock, buf, len, 0,
-                        reinterpret_cast<const struct sockaddr*>(&sPending[i].clientAddr),
-                        sizeof(sPending[i].clientAddr));
+            sendto(_listenSock, buf, len, 0,
+                   reinterpret_cast<const struct sockaddr*>(&sPending[i].clientAddr),
+                   sizeof(sPending[i].clientAddr));
             sPending[i].active = false;
             return;
         }
@@ -328,8 +331,8 @@ void DnsBlackholeServer::checkTimeouts() {
             upAddr.sin_family = AF_INET;
             upAddr.sin_port = htons(53);
             upAddr.sin_addr.s_addr = targetIp;
-            lwip_sendto(_upstreamSock, sPending[i].pkt, sPending[i].pktLen, 0,
-                        reinterpret_cast<const struct sockaddr*>(&upAddr), sizeof(upAddr));
+            sendto(_upstreamSock, sPending[i].pkt, sPending[i].pktLen, 0,
+                   reinterpret_cast<const struct sockaddr*>(&upAddr), sizeof(upAddr));
         }
     }
 }
@@ -349,7 +352,7 @@ void DnsBlackholeServer::runLoop() {
         tv.tv_sec = 0;
         tv.tv_usec = 50000; // 50ms
 
-        int ready = lwip_select(maxFd + 1, &rfds, nullptr, nullptr, &tv);
+        int ready = select(maxFd + 1, &rfds, nullptr, nullptr, &tv);
         if (ready < 0) {
             vTaskDelay(pdMS_TO_TICKS(5));
         } else if (ready > 0) {
@@ -357,8 +360,8 @@ void DnsBlackholeServer::runLoop() {
                 while (true) {
                     struct sockaddr_in clientAddr{};
                     socklen_t addrLen = sizeof(clientAddr);
-                    int n = lwip_recvfrom(_listenSock, buf, sizeof(buf), 0,
-                                          reinterpret_cast<struct sockaddr*>(&clientAddr), &addrLen);
+                    int n = recvfrom(_listenSock, buf, sizeof(buf), 0,
+                                     reinterpret_cast<struct sockaddr*>(&clientAddr), &addrLen);
                     if (n <= 0) break;
                     handleClientPacket(buf, n, clientAddr);
                 }
@@ -367,8 +370,8 @@ void DnsBlackholeServer::runLoop() {
                 while (true) {
                     struct sockaddr_in fromAddr{};
                     socklen_t addrLen = sizeof(fromAddr);
-                    int n = lwip_recvfrom(_upstreamSock, buf, sizeof(buf), 0,
-                                          reinterpret_cast<struct sockaddr*>(&fromAddr), &addrLen);
+                    int n = recvfrom(_upstreamSock, buf, sizeof(buf), 0,
+                                     reinterpret_cast<struct sockaddr*>(&fromAddr), &addrLen);
                     if (n <= 0) break;
                     handleUpstreamPacket(buf, n);
                 }

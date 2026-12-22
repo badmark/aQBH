@@ -207,7 +207,7 @@ String StatsManager::buildStatsJson() const {
     json += ",\"uptime_sec\":" + String(nowMs / 1000);
     json += ",\"free_heap\":" + String(ESP.getFreeHeap());
     json += ",\"ip\":\"" + ipStr + "\"";
-    json += ",\"ssid\":\"" + jsonEscape(gApMode ? "ESP-Hole-Setup (AP)" : gConfig.wifiSsid.c_str()) + "\"";
+    json += ",\"ssid\":\"" + jsonEscape(gApMode ? "aQBH-Setup (AP)" : gConfig.wifiSsid.c_str()) + "\"";
     json += ",\"rssi\":" + String(gApMode ? 0 : WiFi.RSSI());
     json += ",\"ap_mode\":" + String(gApMode ? "true" : "false");
     json += ",\"upstream1\":\"" + jsonEscape(gConfig.upstream1.c_str()) + "\"";

@@ -23,6 +23,11 @@ void WebDashboardServer::begin() {
         sHttp.send_P(200, "text/html", WEB_UI_HTML);
     });
 
+    sHttp.on("/favicon.svg", HTTP_GET, []() {
+        sHttp.sendHeader("Cache-Control", "public, max-age=86400");
+        sHttp.send_P(200, "image/svg+xml", AQBH_FAVICON_SVG);
+    });
+
     sHttp.on("/api/stats", HTTP_GET, []() {
         sendJson(gStats.buildStatsJson());
     });

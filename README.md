@@ -1,34 +1,34 @@
-# ESP32Hole (ESP-Hole)
+# aQBH — ads Quantum Black Hole
 
-A lightweight, standalone, Pi-hole-inspired **network-wide DNS ad & tracker blackhole** running directly on an **ESP32-C6** (4 MB flash).
+A sleek, standalone, Pi-hole-inspired **network-wide DNS ad & tracker blackhole** running directly on an **ESP32-C3 Super Mini** or **ESP32-C6** (4 MB flash).
 
-No Raspberry Pi, no SD card wear, no Linux maintenance — just plug an ESP32-C6 into USB power, connect it to your Wi-Fi, and point your router or device DNS to it.
+No Raspberry Pi, no SD card wear, no Linux maintenance — just plug an ESP32 into USB power, connect it to your Wi-Fi, and point your router or device DNS to **aQBH**.
 
 ---
 
 ## Features
 
 - **Fast Non-Blocking UDP DNS Server (Port 53)**
-  - Dedicated FreeRTOS task using raw LwIP non-blocking sockets (`lwip_select`) for sub-millisecond local block responses.
+  - Dedicated FreeRTOS task using POSIX non-blocking UDP sockets (`select`) for sub-millisecond local block responses.
   - **32 concurrent upstream forwarding slots** with automatic retry and secondary DNS failover (defaults: `1.1.1.1` → `9.9.9.9`).
   - **Pi-hole-compatible NULL IP blocking** (`0.0.0.0` for `A`, `::` for `AAAA`, empty `NOERROR`/NODATA for `HTTPS`/`SVCB`/other types) or optional `NXDOMAIN` mode.
-  - Local hostname resolution: `esphole.lan` and `esphole.local` resolve directly to the ESP32's IP.
+  - Local hostname resolution: `aqbh.lan` and `aqbh.local` resolve directly to the ESP32's IP.
 - **112,000+ Ad & Tracker Domains in Flash (Zero-RAM Lookup)**
   - Pre-compiled from **StevenBlack Unified Hosts** + **OISD Small** (~156,780 raw domains → **112,595 deduplicated root/parent domains**).
   - Stored in a dedicated 2 MB flash partition (`0x1E0000`) as a sorted array of **64-bit FNV-1a hashes** (capacity up to **262,142 domains**).
   - Memory-mapped directly from flash via `esp_partition_mmap` (with automatic `esp_partition_read` fallback) — $O(\log N)$ binary search (~17 comparisons, < 50 µs) using **0 bytes of RAM**.
   - **Parent-domain wildcard matching**: blocking `doubleclick.net` automatically blocks `ad.sub.doubleclick.net`.
   - Update the blocklist independently in ~4 seconds without recompiling firmware.
-- **Self-Contained Web Dashboard (Port 80)**
-  - Single-page dark-mode UI served directly from flash (zero external CDN dependencies).
-  - Live KPIs: Total Queries, Blocked Queries, % Blocked, Blocklist Size, Free Heap, Uptime, Wi-Fi RSSI.
+- **Modern Glassmorphic Web Dashboard (Port 80)**
+  - Self-contained dark-mode UI served directly from flash (zero external CDN dependencies) with a custom quantum black hole SVG favicon (`/favicon.svg`).
+  - Live KPIs: Total Queries, Ads Vaporized, Blackhole Ratio progress bar, Event Horizon blocklist size, Free RAM, Uptime, and Wi-Fi RSSI.
+  - **Flexible Pause Controls**: Pause for **5 min**, **30 min**, or **Pause Indefinitely** (persisted across reboots), with 1-click **Resume**.
   - Top Blocked Domains & Top Clients tables.
-  - Recent DNS Query Log (80-entry ring buffer) with **1-click Allow / Block** buttons.
-  - One-click **Disable / Pause 5m / Enable** toggle.
+  - Filterable Recent DNS Query Log (80-entry ring buffer) with **1-click Allow / Block** buttons.
   - Persistent **Custom Blocklist & Allowlist** (stored in LittleFS).
   - Built-in **Wi-Fi Scanner**, Static IP configuration, and Upstream DNS settings.
 - **Captive Portal Setup Mode**
-  - When unconfigured (or if Wi-Fi is unreachable), boots into AP **`ESP-Hole-Setup`** (`192.168.4.1`) with captive portal DNS/HTTP redirects.
+  - When unconfigured (or if Wi-Fi is unreachable), boots into AP **`aQBH-Setup`** (`192.168.4.1`) with captive portal DNS/HTTP redirects.
 - **USB-C Serial CLI (115200 baud)**
   - Configure Wi-Fi, static IP, upstream DNS, test domains against the blocklist, and inspect live stats right from a terminal.
 
@@ -36,19 +36,20 @@ No Raspberry Pi, no SD card wear, no Linux maintenance — just plug an ESP32-C6
 
 ## Hardware Requirements
 
-- **ESP32-C6** development board with at least **4 MB flash** (tested on `ESP32-C6FH4` via USB-Serial/JTAG).
+- **ESP32-C3 Super Mini** (4 MB flash, USB-Serial/JTAG) — default PlatformIO environment `esp32-c3-supermini` (uses `DIO` flash mode and `15 dBm` Wi-Fi TX power for rock-solid stability on compact ceramic antennas).
+- **ESP32-C6** development board with at least **4 MB flash** (tested on `ESP32-C6FH4` via USB-Serial/JTAG) — PlatformIO environment `esp32-c6`.
 - USB-C cable for flashing and power (draws < 150 mA in operation).
 
-> **Other ESP32 variants (ESP32, ESP32-S3, ESP32-C3):** The firmware uses standard Arduino-ESP32 / ESP-IDF 5.x APIs (`WiFi`, `WebServer`, `LittleFS`, `Preferences`, `esp_partition_mmap`, `lwip/sockets.h`). You can adapt `board` and `build_flags` in `platformio.ini` for any ESP32 board with ≥ 4 MB flash.
+> **Other ESP32 variants (ESP32, ESP32-S3):** The firmware uses standard Arduino-ESP32 / ESP-IDF 5.x APIs (`WiFi`, `WebServer`, `LittleFS`, `Preferences`, `esp_partition_mmap`, POSIX sockets). You can adapt `board` and `build_flags` in `platformio.ini` for any ESP32 board with ≥ 4 MB flash.
 
 ---
 
 ## Architecture
 
 ### Blocking Precedence
-Every incoming DNS query is evaluated in strict Pi-hole order:
+Every incoming DNS query is evaluated in strict order:
 1. **Custom Allowlist** (exact domain + parent domains) → **Forward**
-2. **Global Blocking Enabled / Pause Timer** → if disabled/paused, **Forward**
+2. **Global Blocking Enabled / Pause Timer** → if paused (5m, 30m, or indefinitely), **Forward**
 3. **Custom Blocklist** (exact domain + parent domains) → **Block**
 4. **Flash Blocklist** (64-bit FNV-1a binary search on exact domain + parent domains) → **Block**
 5. **Default** → **Forward** to upstream DNS
@@ -59,7 +60,7 @@ Every incoming DNS query is evaluated in strict Pi-hole order:
 | :--- | :--- | :--- | :--- | :--- |
 | `nvs` | `data / nvs` | `0x009000` | 20 KB | Wi-Fi credentials, static IP, upstream DNS, settings |
 | `otadata` | `data / ota` | `0x00E000` | 8 KB | Bootloader OTA state |
-| `app0` | `app / ota_0` | `0x010000` | 1,856 KB | ESP-Hole firmware (~1.25 MB used) |
+| `app0` | `app / ota_0` | `0x010000` | 1,856 KB | aQBH firmware (~1.25 MB used) |
 | `blocklist` | `data / 0x80` | `0x1E0000` | 2,048 KB | Sorted 64-bit FNV-1a hash binary (up to 262,142 entries) |
 | `littlefs` | `data / spiffs` | `0x3E0000` | 128 KB | Custom allowlist (`/allowlist.txt`) & blocklist (`/blocklist.txt`) |
 
@@ -77,8 +78,8 @@ Every incoming DNS query is evaluated in strict Pi-hole order:
 
 ### 2. Clone & Set Up PlatformIO
 ```bash
-git clone https://github.com/badmark/ESP32Hole.git
-cd ESP32Hole
+git clone https://github.com/badmark/aQBH.git
+cd aQBH
 
 # Create a local virtualenv and install PlatformIO
 uv venv .venv
@@ -87,9 +88,13 @@ uv pip install --python .venv/bin/python platformio
 *(Or with standard `pip`: `python3 -m venv .venv && .venv/bin/pip install platformio`.)*
 
 ### 3. Build & Flash Firmware
-Connect your ESP32-C6 via USB-C (adjust `upload_port` in `platformio.ini` if not `/dev/ttyACM0`, e.g. `/dev/ttyUSB0` or `COM3`):
+Connect your board via USB-C (adjust `upload_port` in `platformio.ini` if not `/dev/ttyACM0`, e.g. `/dev/ttyUSB0` or `COM3`):
 ```bash
-.venv/bin/pio run -t upload
+# ESP32-C3 Super Mini (default environment)
+.venv/bin/pio run -e esp32-c3-supermini -t upload
+
+# ESP32-C6
+.venv/bin/pio run -e esp32-c6 -t upload
 ```
 
 ### 4. Compile & Flash the Ad Blocklist
@@ -103,7 +108,7 @@ python3 tools/build_blocklist.py --output data/blocklist.bin --flash /dev/ttyACM
 ## Initial Setup
 
 ### Option A: Wi-Fi Captive Portal
-1. On your phone or laptop, connect to the open Wi-Fi network **`ESP-Hole-Setup`**.
+1. On your phone or laptop, connect to the open Wi-Fi network **`aQBH-Setup`**.
 2. Open a browser to **`http://192.168.4.1`** (most devices open the portal automatically).
 3. Go to **Settings & Wi-Fi**, scan/select your Wi-Fi SSID, enter your password, optionally configure a **Static IP** (recommended for a DNS server), and click **Save & Reboot**.
 
@@ -134,9 +139,9 @@ static 192.168.1.53 192.168.1.1 255.255.255.0
 
 ---
 
-## Using ESP32Hole on Your Network
+## Using aQBH on Your Network
 
-Once connected to your Wi-Fi, ESP32Hole prints its IP address on the serial console (and advertises `http://esphole.local`):
+Once connected to your Wi-Fi, aQBH prints its IP address on the serial console (and advertises `http://aqbh.local`):
 
 - **Network-wide blocking (recommended):** In your router's **DHCP / LAN DNS settings**, set the Primary DNS server to your ESP32's IP address (and leave Secondary DNS blank or pointing to the same IP so devices don't bypass the filter).
 - **Single-device testing:**
@@ -151,7 +156,7 @@ Once connected to your Wi-Fi, ESP32Hole prints its IP address on the serial cons
 Re-run `tools/build_blocklist.py` anytime to refresh lists and flash only the blocklist partition:
 
 ```bash
-# Refresh default lists (StevenBlack + OISD Small) and flash
+# Refresh default lists (StevenBlack + OISD Small) and flash (auto-detects C3/C6)
 python3 tools/build_blocklist.py --output data/blocklist.bin --flash /dev/ttyACM0
 
 # Include additional local hosts/domain files
@@ -167,15 +172,16 @@ Supported input formats: standard `hosts` files (`0.0.0.0 example.com`, `127.0.0
 
 ## Web Dashboard & HTTP API
 
-Open `http://<ESP-IP>` (or `http://esphole.local` / `http://esphole.lan`) in any browser on the same subnet.
+Open `http://<ESP-IP>` (or `http://aqbh.local` / `http://aqbh.lan`) in any browser.
 
 | Method & Endpoint | Description |
 | :--- | :--- |
-| `GET /` | Web dashboard UI |
+| `GET /` | Modern dark-mode aQBH dashboard UI |
+| `GET /favicon.svg` | Quantum Black Hole SVG favicon |
 | `GET /api/stats` | JSON stats (counters, % blocked, top blocked domains, top clients, heap, uptime, IP/RSSI) |
 | `POST /api/stats/reset` | Reset query counters and top tables |
 | `GET /api/queries` | Recent 80 DNS queries (age, client IP, type, domain, status) |
-| `POST /api/toggle` | `enabled=0\|1` or `minutes=<N>` to disable/pause/resume blocking |
+| `POST /api/toggle` | `enabled=0\|1` (pause indefinitely / resume) or `minutes=<N>` (timed pause) |
 | `GET /api/lists` | JSON custom `block` and `allow` domain arrays |
 | `POST /api/lists/add` | `kind=block\|allow&domain=<domain>` |
 | `POST /api/lists/remove` | `kind=block\|allow&domain=<domain>` |
@@ -190,7 +196,7 @@ Open `http://<ESP-IP>` (or `http://esphole.local` / `http://esphole.lan`) in any
 
 ```text
 .
-├── platformio.ini           # PlatformIO config (pioarduino ESP32-C6, 4 MB flash)
+├── platformio.ini           # Multi-board PlatformIO config (ESP32-C3 Super Mini & ESP32-C6)
 ├── partitions.csv           # Custom 4 MB flash partition table (app0 + 2 MB blocklist + littlefs)
 ├── tools/
 │   └── build_blocklist.py   # Fetches, deduplicates, hashes, and flashes the binary blocklist
@@ -198,10 +204,10 @@ Open `http://<ESP-IP>` (or `http://esphole.local` / `http://esphole.lan`) in any
     ├── main.cpp             # Boot sequence, Wi-Fi STA/AP management, mDNS, USB Serial CLI
     ├── config.h             # Persistent NVS configuration (Wi-Fi, static IP, upstream DNS)
     ├── blocklist.h/.cpp     # Flash-mapped FNV-1a binary search + LittleFS custom lists
-    ├── dns_server.h/.cpp    # Non-blocking LwIP UDP port 53 server & concurrent forwarder
+    ├── dns_server.h/.cpp    # Non-blocking POSIX UDP port 53 server & concurrent forwarder
     ├── stats.h/.cpp         # Thread-safe counters, query ring buffer, top domains/clients
-    ├── web_server.h/.cpp    # HTTP REST API & captive portal redirect handlers
-    └── web_ui.h             # Embedded single-page dark-mode dashboard HTML/CSS/JS
+    ├── web_server.h/.cpp    # HTTP REST API, /favicon.svg, & captive portal redirect handlers
+    └── web_ui.h             # Embedded glassmorphic aQBH dashboard HTML/CSS/JS + SVG favicon
 ```
 
 ---
@@ -209,12 +215,11 @@ Open `http://<ESP-IP>` (or `http://esphole.local` / `http://esphole.lan`) in any
 ## Troubleshooting
 
 - **Dashboard doesn't load after connecting to Wi-Fi:**
-  - Verify your computer/phone is on the **same subnet** as the ESP32's IP address (e.g., if your desktop is on wired Ethernet `10.4.0.x` and the ESP32 joined a mesh/Google Wi-Fi `192.168.86.x`, double-NAT will block access from `10.4.0.x` to `192.168.86.x`).
-  - Check if your router has **AP / Client Isolation** enabled on that Wi-Fi SSID (guest networks often block device-to-device traffic).
+  - Verify your device can route to the ESP32's IP address (watch out for double-NAT or guest Wi-Fi **AP / Client Isolation**).
+- **DNS queries time out or fail to resolve:**
+  - If your router/network blocks direct outbound UDP 53 to `1.1.1.1` / `9.9.9.9`, change **Primary/Secondary Upstream DNS** in **Settings & Wi-Fi** (or run `dns <router-or-internal-dns>` over serial).
 - **Resetting Wi-Fi credentials / Factory Reset:**
-  - Send `wifi <new_ssid> <new_pass>` over serial, or erase NVS/flash with `esptool --chip esp32c6 --port /dev/ttyACM0 erase-flash` and re-flash firmware + blocklist.
-- **High DNS latency or timeouts:**
-  - `WiFi.setSleep(false)` is enabled by default to keep Wi-Fi latency under 2 ms. Ensure strong Wi-Fi signal (RSSI better than `-75 dBm`) and verify your upstream DNS (`1.1.1.1` / `9.9.9.9`) is reachable from your network.
+  - Send `wifi <new_ssid> <new_pass>` over serial, or erase flash with `esptool --port /dev/ttyACM0 erase-flash` and re-flash firmware + blocklist.
 
 ---
 

@@ -18,12 +18,15 @@ static void startSetupAp() {
     gApMode = true;
     WiFi.disconnect(true);
     WiFi.mode(WIFI_AP_STA);
-    WiFi.softAP("ESP-Hole-Setup");
+#ifdef ESP32C3_SUPERMINI
+    WiFi.setTxPower(WIFI_POWER_15dBm);
+#endif
+    WiFi.softAP("aQBH-Setup");
     delay(150);
     Serial.println();
     Serial.println("============================================");
-    Serial.println("  ESP-Hole Setup Mode (Captive Portal)");
-    Serial.println("  1. Connect to Wi-Fi: ESP-Hole-Setup");
+    Serial.println("  aQBH Setup Mode (Captive Portal)");
+    Serial.println("  1. Connect to Wi-Fi: aQBH-Setup");
     Serial.print  ("  2. Open browser:     http://");
     Serial.println(WiFi.softAPIP());
     Serial.println("  OR configure via USB Serial:");
@@ -38,7 +41,11 @@ static bool connectWifiSta() {
 
     gApMode = false;
     WiFi.mode(WIFI_STA);
-    WiFi.setHostname("esphole");
+    WiFi.setHostname("aqbh");
+#ifdef ESP32C3_SUPERMINI
+    // C3 Super Mini's compact ceramic antenna/regulator is much more reliable slightly below max TX power
+    WiFi.setTxPower(WIFI_POWER_15dBm);
+#endif
     WiFi.setSleep(false);  // Keep Wi-Fi latency low (<2ms) for DNS queries!
 
     if (gConfig.useStaticIp) {
@@ -64,16 +71,16 @@ static bool connectWifiSta() {
 
     if (WiFi.status() == WL_CONNECTED) {
         Serial.println("============================================");
-        Serial.println("  ESP-Hole DNS Blackhole is ONLINE!");
+        Serial.println("  aQBH (ads Quantum Black Hole) is ONLINE!");
         Serial.print  ("  DNS Server IP:   ");
         Serial.println(WiFi.localIP());
         Serial.print  ("  Web Dashboard:   http://");
         Serial.println(WiFi.localIP());
-        Serial.println("  mDNS Hostname:   http://esphole.local");
+        Serial.println("  mDNS Hostname:   http://aqbh.local");
         Serial.printf ("  Blocklist Size:  %u domains\n", gBlocklist.flashCount());
         Serial.printf ("  Upstream DNS:    %s / %s\n", gConfig.upstream1.c_str(), gConfig.upstream2.c_str());
         Serial.println("============================================");
-        MDNS.begin("esphole");
+        MDNS.begin("aqbh");
         MDNS.addService("http", "tcp", 80);
         return true;
     }
@@ -83,8 +90,8 @@ static bool connectWifiSta() {
 }
 
 static void printStatus() {
-    Serial.println("--- ESP-Hole Status ---");
-    Serial.printf("Mode:       %s\n", gApMode ? "AP Setup (ESP-Hole-Setup)" : "Wi-Fi STA");
+    Serial.println("--- aQBH Status ---");
+    Serial.printf("Mode:       %s\n", gApMode ? "AP Setup (aQBH-Setup)" : "Wi-Fi STA");
     Serial.printf("IP:         %s\n", gApMode ? WiFi.softAPIP().toString().c_str() : WiFi.localIP().toString().c_str());
     Serial.printf("SSID:       %s\n", gConfig.wifiSsid.c_str());
     Serial.printf("Upstream:   %s, %s\n", gConfig.upstream1.c_str(), gConfig.upstream2.c_str());
@@ -182,7 +189,7 @@ static void handleSerialCommand(String line) {
 void setup() {
     Serial.begin(115200);
     delay(800);
-    Serial.println("\n[ESP-Hole] Booting ESP32-C6 DNS Ad Blackhole...");
+    Serial.printf("\n[aQBH] Booting %s — ads Quantum Black Hole...\n", ESP.getChipModel());
 
     gConfig.load();
     gStats.begin();
@@ -194,7 +201,7 @@ void setup() {
 
     gDnsServer.begin();
     gWebServer.begin();
-    Serial.println("[ESP-Hole] Ready. Type 'help' in serial monitor for CLI commands.");
+    Serial.println("[aQBH] Ready. Type 'help' in serial monitor for CLI commands.");
 }
 
 void loop() {

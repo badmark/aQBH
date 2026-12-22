@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Compile hosts / domain blocklists into a compact, sorted 64-bit FNV-1a hash
-binary for the ESP-Hole blocklist flash partition (0x1E0000, max 2 MB).
+binary for the aQBH (ads Quantum Black Hole) flash partition (0x1E0000, max 2 MB).
 
 Usage:
   python3 tools/build_blocklist.py --output data/blocklist.bin
@@ -110,7 +110,7 @@ def prune_subdomains(domains: set[str]) -> set[str]:
 
 def fetch_source(name: str, url: str) -> set[str]:
     print(f"Fetching {name} ({url})...", flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "ESP-Hole-Blocklist-Builder/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "aQBH-Blocklist-Builder/1.0"})
     with urllib.request.urlopen(req, timeout=30) as resp:
         text = resp.read().decode("utf-8", errors="ignore")
     parsed = parse_lines(text.splitlines())
@@ -119,11 +119,12 @@ def fetch_source(name: str, url: str) -> set[str]:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build ESP-Hole binary blocklist.")
+    parser = argparse.ArgumentParser(description="Build aQBH binary blocklist.")
     parser.add_argument("--output", default="data/blocklist.bin", help="Output binary file path")
     parser.add_argument("--input", action="append", default=[], help="Local hosts/domain list file(s) to include")
     parser.add_argument("--no-default", action="store_true", help="Do not fetch default online blocklists")
     parser.add_argument("--flash", metavar="PORT", help="Flash the generated binary to ESP32 via esptool")
+    parser.add_argument("--chip", default="auto", help="ESP chip type for esptool (default: auto, e.g. esp32c3, esp32c6)")
     args = parser.parse_args()
 
     all_domains: set[str] = set()
@@ -169,7 +170,7 @@ def main():
     if args.flash:
         cmd = [
             "esptool",
-            "--chip", "esp32c6",
+            "--chip", args.chip,
             "--port", args.flash,
             "--baud", "460800",
             "write-flash",
