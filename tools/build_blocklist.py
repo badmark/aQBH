@@ -19,9 +19,9 @@ import zlib
 
 MAGIC = 0x4548424C  # "EHBL"
 VERSION = 1
-PARTITION_OFFSET = 0x1E0000
-PARTITION_SIZE = 0x200000  # 2 MB
-MAX_ENTRIES = (PARTITION_SIZE - 16) // 8  # 262,142
+PARTITION_OFFSET = 0x2D0000
+PARTITION_SIZE = 0x110000  # 1,088 KB (dual-OTA 4MB layout)
+MAX_ENTRIES = (PARTITION_SIZE - 16) // 8  # 139,262
 
 DEFAULT_SOURCES = [
     ("StevenBlack Unified Hosts", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"),

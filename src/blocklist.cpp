@@ -86,6 +86,17 @@ bool BlocklistManager::begin() {
     return true;
 }
 
+void BlocklistManager::prepareForFlashWrite() {
+    if (_mutex) xSemaphoreTake(_mutex, portMAX_DELAY);
+    _flashCount = 0;
+    if (_mappedHashes) {
+        esp_partition_munmap(_mmapHandle);
+        _mmapHandle = 0;
+        _mappedHashes = nullptr;
+    }
+    if (_mutex) xSemaphoreGive(_mutex);
+}
+
 bool BlocklistManager::flashContainsHash(uint64_t target) const {
     if (_flashCount == 0) return false;
     uint32_t lo = 0;

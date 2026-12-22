@@ -7,10 +7,19 @@
 
 #include <WebServer.h>
 #include <WiFi.h>
+#include <Update.h>
+#include <esp_partition.h>
 
 WebDashboardServer gWebServer;
 static WebServer sHttp(80);
 static volatile uint32_t sRebootAtMs = 0;
+
+static bool sOtaOk = false;
+static String sOtaErr;
+static size_t sBlWritten = 0;
+static size_t sBlErasedTo = 0;
+static size_t sBlExpectedBytes = 0;
+static uint32_t sBlCount = 0;
 
 static void sendJson(const String& body, int code = 200) {
     sHttp.sendHeader("Cache-Control", "no-store");
@@ -161,6 +170,131 @@ void WebDashboardServer::begin() {
         sendJson("{\"ok\":true}");
         sRebootAtMs = millis() + 500;
     });
+
+    // Web OTA: Firmware upload (.bin)
+    sHttp.on(
+        "/api/ota/firmware", HTTP_POST,
+        []() {
+            if (sOtaOk && !Update.hasError()) {
+                sendJson("{\"ok\":true,\"rebooting\":true}");
+                sRebootAtMs = millis() + 800;
+            } else {
+                String msg = sOtaErr.length() ? sOtaErr : String(Update.errorString());
+                sendJson("{\"ok\":false,\"error\":\"" + StatsManager::jsonEscape(msg.c_str()) + "\"}", 400);
+            }
+        },
+        []() {
+            HTTPUpload& upload = sHttp.upload();
+            if (upload.status == UPLOAD_FILE_START) {
+                sOtaOk = true;
+                sOtaErr = "";
+                Serial.printf("[OTA] Starting firmware update: %s\n", upload.filename.c_str());
+                if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+                    sOtaOk = false;
+                    sOtaErr = Update.errorString();
+                }
+            } else if (upload.status == UPLOAD_FILE_WRITE && sOtaOk) {
+                if (upload.totalSize == 0 && (upload.currentSize < 1 || upload.buf[0] != 0xE9)) {
+                    sOtaOk = false;
+                    sOtaErr = "Invalid ESP32 firmware image (bad magic byte)";
+                    Update.abort();
+                    return;
+                }
+                if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+                    sOtaOk = false;
+                    sOtaErr = Update.errorString();
+                }
+            } else if (upload.status == UPLOAD_FILE_END && sOtaOk) {
+                if (!Update.end(true)) {
+                    sOtaOk = false;
+                    sOtaErr = Update.errorString();
+                } else {
+                    Serial.printf("[OTA] Firmware update complete (%u bytes)\n", upload.totalSize);
+                }
+            } else if (upload.status == UPLOAD_FILE_ABORTED) {
+                Update.abort();
+                sOtaOk = false;
+                sOtaErr = "Upload aborted";
+            }
+        });
+
+    // Web OTA: Blocklist binary upload (blocklist.bin)
+    sHttp.on(
+        "/api/ota/blocklist", HTTP_POST,
+        []() {
+            if (sOtaOk) {
+                sendJson("{\"ok\":true,\"count\":" + String(sBlCount) + ",\"rebooting\":true}");
+                sRebootAtMs = millis() + 800;
+            } else {
+                sendJson("{\"ok\":false,\"error\":\"" + StatsManager::jsonEscape(sOtaErr.c_str()) + "\"}", 400);
+            }
+        },
+        []() {
+            HTTPUpload& upload = sHttp.upload();
+            const esp_partition_t* part = gBlocklist.partition();
+            if (upload.status == UPLOAD_FILE_START) {
+                sOtaOk = (part != nullptr);
+                sOtaErr = part ? "" : "Blocklist partition not found";
+                sBlWritten = 0;
+                sBlErasedTo = 0;
+                sBlExpectedBytes = 0;
+                sBlCount = 0;
+                Serial.printf("[OTA] Starting blocklist update: %s\n", upload.filename.c_str());
+            } else if (upload.status == UPLOAD_FILE_WRITE && sOtaOk) {
+                if (sBlWritten == 0) {
+                    if (upload.currentSize < sizeof(BlocklistHeader)) {
+                        sOtaOk = false;
+                        sOtaErr = "File too small for EHBL header";
+                        return;
+                    }
+                    BlocklistHeader hdr{};
+                    memcpy(&hdr, upload.buf, sizeof(hdr));
+                    size_t expected = sizeof(BlocklistHeader) + static_cast<size_t>(hdr.count) * sizeof(uint64_t);
+                    if (hdr.magic != 0x4548424C || hdr.version != 1 || hdr.count == 0 || expected > part->size) {
+                        sOtaOk = false;
+                        sOtaErr = "Invalid blocklist.bin header or exceeds partition size";
+                        return;
+                    }
+                    sBlExpectedBytes = expected;
+                    sBlCount = hdr.count;
+                    gBlocklist.prepareForFlashWrite();
+                }
+                if (sBlWritten + upload.currentSize > part->size) {
+                    sOtaOk = false;
+                    sOtaErr = "Blocklist exceeds partition size";
+                    return;
+                }
+                // Erase 4KB sectors on demand as data streams in
+                size_t neededEnd = (sBlWritten + upload.currentSize + 4095) & ~static_cast<size_t>(4095);
+                if (neededEnd > part->size) neededEnd = part->size;
+                if (neededEnd > sBlErasedTo) {
+                    esp_err_t err = esp_partition_erase_range(part, sBlErasedTo, neededEnd - sBlErasedTo);
+                    if (err != ESP_OK) {
+                        sOtaOk = false;
+                        sOtaErr = "Flash erase failed";
+                        return;
+                    }
+                    sBlErasedTo = neededEnd;
+                }
+                esp_err_t err = esp_partition_write(part, sBlWritten, upload.buf, upload.currentSize);
+                if (err != ESP_OK) {
+                    sOtaOk = false;
+                    sOtaErr = "Flash write failed";
+                    return;
+                }
+                sBlWritten += upload.currentSize;
+            } else if (upload.status == UPLOAD_FILE_END && sOtaOk) {
+                if (sBlExpectedBytes == 0 || sBlWritten != sBlExpectedBytes) {
+                    sOtaOk = false;
+                    sOtaErr = "Incomplete blocklist upload";
+                } else {
+                    Serial.printf("[OTA] Blocklist updated (%u domains, %u bytes)\n", sBlCount, sBlWritten);
+                }
+            } else if (upload.status == UPLOAD_FILE_ABORTED) {
+                sOtaOk = false;
+                sOtaErr = "Upload aborted";
+            }
+        });
 
     // Captive portal detection handlers (Android, iOS, Windows)
     auto captiveRedirect = []() {

@@ -206,6 +206,12 @@ String StatsManager::buildStatsJson() const {
     json += ",\"pause_remaining_sec\":" + String(pauseRemSec);
     json += ",\"uptime_sec\":" + String(nowMs / 1000);
     json += ",\"free_heap\":" + String(ESP.getFreeHeap());
+#ifdef ESP32C3_SUPERMINI
+    json += ",\"hardware\":\"ESP32-C3 Super Mini\"";
+#else
+    json += ",\"hardware\":\"" + jsonEscape(ESP.getChipModel()) + "\"";
+#endif
+    json += ",\"chip\":\"" + jsonEscape(ESP.getChipModel()) + "\"";
     json += ",\"ip\":\"" + ipStr + "\"";
     json += ",\"ssid\":\"" + jsonEscape(gApMode ? "aQBH-Setup (AP)" : gConfig.wifiSsid.c_str()) + "\"";
     json += ",\"rssi\":" + String(gApMode ? 0 : WiFi.RSSI());

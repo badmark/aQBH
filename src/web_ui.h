@@ -64,11 +64,17 @@ header{
   box-shadow:0 0 22px rgba(168,85,247,.28);
 }
 .brand h1{
-  font-size:20px;font-weight:800;letter-spacing:-.02em;
+  font-size:20px;font-weight:800;letter-spacing:-.02em;display:inline-flex;align-items:center;gap:8px;
   background:linear-gradient(135deg,#f8fafc 10%,#c084fc 60%,#38bdf8 100%);
   -webkit-background-clip:text;-webkit-text-fill-color:transparent;
 }
-.brand .sub{color:var(--muted);font-size:12px;display:block;margin-top:1px}
+.hw-pill{
+  display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
+  font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+  background:rgba(34,211,238,.12);color:#67e8f9;border:1px solid rgba(34,211,238,.32);
+  -webkit-text-fill-color:#67e8f9;vertical-align:middle;
+}
+.brand .sub{color:var(--muted);font-size:12px;display:block;margin-top:2px}
 .controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .status-pill{
   display:inline-flex;align-items:center;gap:8px;padding:7px 13px;border-radius:999px;
@@ -196,7 +202,7 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px;margin-t
       </svg>
     </div>
     <div>
-      <h1>aQBH</h1>
+      <div class="row" style="gap:8px"><h1>aQBH</h1><span class="hw-pill" id="hdr-hw">ESP32</span></div>
       <span class="sub" id="hdr-sub">ads Quantum Black Hole</span>
     </div>
   </div>
@@ -334,6 +340,34 @@ label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px;margin-t
       </div>
     </div>
   </div>
+  <div class="card">
+    <h2>Web Flash / Over-the-Air (OTA) Update</h2>
+    <div class="two-col" style="margin-bottom:0">
+      <div>
+        <label style="margin-top:0">Firmware Image (<span class="mono">firmware.bin</span>)</label>
+        <div class="row" style="margin-top:6px">
+          <input id="ota-fw-file" type="file" accept=".bin" style="flex:1">
+          <button class="btn btn-primary" id="btn-ota-fw" onclick="uploadOta('firmware')">Flash Firmware</button>
+        </div>
+        <div class="kpi-sub">Upload the matching <span class="mono">.pio/build/&lt;env&gt;/firmware.bin</span> for <strong id="ota-hw-hint">this ESP32</strong>.</div>
+      </div>
+      <div>
+        <label style="margin-top:0">Ad Blocklist Binary (<span class="mono">blocklist.bin</span>)</label>
+        <div class="row" style="margin-top:6px">
+          <input id="ota-bl-file" type="file" accept=".bin" style="flex:1">
+          <button class="btn btn-success" id="btn-ota-bl" onclick="uploadOta('blocklist')">Flash Blocklist</button>
+        </div>
+        <div class="kpi-sub">Upload a compiled <span class="mono">EHBL</span> binary from <span class="mono">tools/build_blocklist.py</span> (max 1,088 KB).</div>
+      </div>
+    </div>
+    <div id="ota-prog-wrap" class="hidden" style="margin-top:14px">
+      <div class="row" style="justify-content:space-between;font-size:12px;color:var(--muted)">
+        <span id="ota-status">Uploading...</span>
+        <span class="mono" id="ota-pct">0%</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="ota-bar"></div></div>
+    </div>
+  </div>
 </section>
 </div>
 
@@ -369,6 +403,10 @@ async function loadStats(){
     document.getElementById('k-mode').textContent=d.blocking_mode===1?'NXDOMAIN mode':'NULL IP (0.0.0.0) mode';
     document.getElementById('k-list').textContent=d.blocklist_count.toLocaleString();
     document.getElementById('k-sys').textContent='RAM: '+Math.round(d.free_heap/1024)+' KB free • Up '+fmtUptime(d.uptime_sec);
+    if(d.hardware){
+      document.getElementById('hdr-hw').textContent=d.hardware;
+      document.getElementById('ota-hw-hint').textContent=d.hardware;
+    }
     document.getElementById('hdr-sub').textContent='ads Quantum Black Hole • '+d.ip+' • '+d.ssid+(d.ap_mode?'':' ('+d.rssi+' dBm)');
     document.getElementById('ap-banner').classList.toggle('hidden',!d.ap_mode);
 
@@ -487,6 +525,49 @@ async function resetStats(){
 async function rebootEsp(){
   await fetch('/api/reboot',{method:'POST'});
   toast('Rebooting aQBH...');
+}
+function uploadOta(kind){
+  const input=document.getElementById(kind==='firmware'?'ota-fw-file':'ota-bl-file');
+  const file=input.files&&input.files[0];
+  if(!file){toast('Select a .bin file first');return;}
+  const wrap=document.getElementById('ota-prog-wrap');
+  const bar=document.getElementById('ota-bar');
+  const pct=document.getElementById('ota-pct');
+  const st=document.getElementById('ota-status');
+  wrap.classList.remove('hidden');
+  bar.style.width='0%';pct.textContent='0%';
+  st.textContent='Flashing '+kind+' ('+file.name+')...';
+
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/ota/'+kind,true);
+  xhr.upload.onprogress=e=>{
+    if(e.lengthComputable){
+      const p=Math.round((e.loaded/e.total)*100);
+      bar.style.width=p+'%';pct.textContent=p+'%';
+      if(p>=100) st.textContent='Verifying & writing flash...';
+    }
+  };
+  xhr.onload=()=>{
+    try{
+      const r=JSON.parse(xhr.responseText);
+      if(xhr.status===200&&r.ok){
+        bar.style.width='100%';pct.textContent='100%';
+        st.textContent='Flash complete! Rebooting aQBH...';
+        toast('OTA flash complete — rebooting...');
+        setTimeout(()=>location.reload(), 5500);
+      }else{
+        st.textContent='Error: '+(r.error||'OTA failed');
+        toast('OTA failed: '+(r.error||'unknown error'));
+      }
+    }catch(err){
+      st.textContent='Error: HTTP '+xhr.status;
+      toast('OTA failed (HTTP '+xhr.status+')');
+    }
+  };
+  xhr.onerror=()=>{st.textContent='Network error during upload';toast('Network error');};
+  const fd=new FormData();
+  fd.append('file',file,file.name);
+  xhr.send(fd);
 }
 
 loadStats();

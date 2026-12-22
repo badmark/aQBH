@@ -32,6 +32,8 @@ public:
     uint32_t flashCount() const { return _flashCount; }
     uint32_t flashCrc32() const { return _flashCrc32; }
     bool isMmapActive() const { return _mappedHashes != nullptr; }
+    const esp_partition_t* partition() const { return _part; }
+    void prepareForFlashWrite();
 
     bool addCustomBlock(const String& domain);
     bool removeCustomBlock(const String& domain);

@@ -15,12 +15,13 @@ No Raspberry Pi, no SD card wear, no Linux maintenance — just plug an ESP32 in
   - Local hostname resolution: `aqbh.lan` and `aqbh.local` resolve directly to the ESP32's IP.
 - **112,000+ Ad & Tracker Domains in Flash (Zero-RAM Lookup)**
   - Pre-compiled from **StevenBlack Unified Hosts** + **OISD Small** (~156,780 raw domains → **112,595 deduplicated root/parent domains**).
-  - Stored in a dedicated 2 MB flash partition (`0x1E0000`) as a sorted array of **64-bit FNV-1a hashes** (capacity up to **262,142 domains**).
+  - Stored in a dedicated 1,088 KB flash partition (`0x2D0000`) as a sorted array of **64-bit FNV-1a hashes** (capacity up to **139,262 domains**).
   - Memory-mapped directly from flash via `esp_partition_mmap` (with automatic `esp_partition_read` fallback) — $O(\log N)$ binary search (~17 comparisons, < 50 µs) using **0 bytes of RAM**.
   - **Parent-domain wildcard matching**: blocking `doubleclick.net` automatically blocks `ad.sub.doubleclick.net`.
-  - Update the blocklist independently in ~4 seconds without recompiling firmware.
+  - Update the blocklist wirelessly over the web UI (or via USB-C in ~4 seconds) without recompiling firmware.
 - **Modern Glassmorphic Web Dashboard (Port 80)**
-  - Self-contained dark-mode UI served directly from flash (zero external CDN dependencies) with a custom quantum black hole SVG favicon (`/favicon.svg`).
+  - Self-contained dark-mode UI served directly from flash (zero external CDN dependencies) with a custom quantum black hole SVG favicon (`/favicon.svg`) and live **hardware badge** (`ESP32-C6` / `ESP32-C3 Super Mini`) in the header.
+  - **Web OTA Flashing**: Flash new firmware (`firmware.bin`) or ad blocklists (`blocklist.bin`) directly over Wi-Fi from the **Settings & Wi-Fi** tab with a live progress bar (dual `ota_0`/`ota_1` partitions).
   - Live KPIs: Total Queries, Ads Vaporized, Blackhole Ratio progress bar, Event Horizon blocklist size, Free RAM, Uptime, and Wi-Fi RSSI.
   - **Flexible Pause Controls**: Pause for **5 min**, **30 min**, or **Pause Indefinitely** (persisted across reboots), with 1-click **Resume**.
   - Top Blocked Domains & Top Clients tables.
@@ -54,14 +55,15 @@ Every incoming DNS query is evaluated in strict order:
 4. **Flash Blocklist** (64-bit FNV-1a binary search on exact domain + parent domains) → **Block**
 5. **Default** → **Forward** to upstream DNS
 
-### 4 MB Flash Partition Layout (`partitions.csv`)
+### 4 MB Dual-OTA Flash Partition Layout (`partitions.csv`)
 
 | Partition | Type / SubType | Offset | Size | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | `nvs` | `data / nvs` | `0x009000` | 20 KB | Wi-Fi credentials, static IP, upstream DNS, settings |
-| `otadata` | `data / ota` | `0x00E000` | 8 KB | Bootloader OTA state |
-| `app0` | `app / ota_0` | `0x010000` | 1,856 KB | aQBH firmware (~1.25 MB used) |
-| `blocklist` | `data / 0x80` | `0x1E0000` | 2,048 KB | Sorted 64-bit FNV-1a hash binary (up to 262,142 entries) |
+| `otadata` | `data / ota` | `0x00E000` | 8 KB | Bootloader active OTA slot selector |
+| `app0` | `app / ota_0` | `0x010000` | 1,408 KB | aQBH firmware slot A (~1.25 MB used) |
+| `app1` | `app / ota_1` | `0x170000` | 1,408 KB | aQBH firmware slot B (for wireless Web OTA updates) |
+| `blocklist` | `data / 0x80` | `0x2D0000` | 1,088 KB | Sorted 64-bit FNV-1a hash binary (up to 139,262 entries) |
 | `littlefs` | `data / spiffs` | `0x3E0000` | 128 KB | Custom allowlist (`/allowlist.txt`) & blocklist (`/blocklist.txt`) |
 
 ### Blocklist Binary Format (`EHBL` v1)
@@ -187,8 +189,22 @@ Open `http://<ESP-IP>` (or `http://aqbh.local` / `http://aqbh.lan`) in any brows
 | `POST /api/lists/remove` | `kind=block\|allow&domain=<domain>` |
 | `GET /api/settings` | Current network & DNS settings |
 | `POST /api/settings` | Update Wi-Fi, static IP, upstream DNS, blocking mode, and reboot |
+| `POST /api/ota/firmware` | Multipart upload of `firmware.bin` for wireless Web OTA firmware flashing |
+| `POST /api/ota/blocklist` | Multipart upload of `blocklist.bin` (`EHBL`) to update the flash blocklist over Wi-Fi |
 | `GET /api/wifi/scan` | Scan nearby Wi-Fi networks |
 | `POST /api/reboot` | Reboot the ESP32 |
+
+### Flashing Over Wi-Fi (Web OTA)
+Once the dual-OTA partition layout is flashed once over USB-C, future updates can be flashed wirelessly:
+- **Browser**: Open `http://<ESP-IP>` → **Settings & Wi-Fi** → **Web Flash / Over-the-Air (OTA) Update**, choose `firmware.bin` or `blocklist.bin`, and click **Flash**.
+- **CLI (`curl`)**:
+  ```bash
+  # Flash firmware over Wi-Fi
+  curl -F "file=@.pio/build/esp32-c6/firmware.bin" http://192.168.86.176/api/ota/firmware
+
+  # Flash updated blocklist over Wi-Fi
+  curl -F "file=@data/blocklist.bin" http://192.168.86.176/api/ota/blocklist
+  ```
 
 ---
 
